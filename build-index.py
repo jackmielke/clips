@@ -48,7 +48,11 @@ page = f'''<!doctype html>
 <script>fetch('/api/visibility').then(r => r.json()).then(j => {{ /* private clips stay off the home page */
   j.private.forEach(s => document.querySelector('[data-slug="' + s + '"]')?.remove());
   const n = document.querySelectorAll('.card').length; document.getElementById('count').textContent = n + (n === 1 ? ' video' : ' videos');
-}}).catch(() => {{}}).finally(() => document.getElementById('grid').classList.remove('wait'));</script>
+}}).catch(() => {{}}).finally(() => document.getElementById('grid').classList.remove('wait'));
+/* titles renamed on the site since this page was built */
+fetch('/api/titles').then(r => r.ok ? r.json() : null).then(j => j && Object.entries(j.titles).forEach(([s, t]) => {{
+  const e = document.querySelector('[data-slug="' + s + '"] .t'); if (e) e.textContent = t;
+}})).catch(() => {{}});</script>
 <script>/* date and time of day, in the viewer's own time zone */
 document.querySelectorAll('[data-d]').forEach(e => {{ try {{
   const v = e.dataset.d, hasTime = v.includes('T'), t = new Date(hasTime ? v : v + 'T12:00:00');

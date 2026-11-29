@@ -17,6 +17,9 @@
   "functions": {
     "api/library.js": {
       "includeFiles": "api/_clips.json"
+    },
+    "api/titles.js": {
+      "includeFiles": "api/_clips.json"
     }
   }
 }

@@ -6,8 +6,14 @@
   const player = document.querySelector('.player');
   const slug = location.pathname.replace(/^\/|\/$/g, '');
   if (!v || !bar || !/^[0-9a-f]{8}$/.test(slug)) return;
-  const data = await fetch('/api/ai?slug=' + slug).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  if (!data || !(data.summary || (data.segments || []).length)) return;
+  let data = await fetch('/api/ai?slug=' + slug).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // The owner (a browser holding the admin key) can edit the title, summary and key points.
+  let key = null;
+  try { key = localStorage.getItem('clipKey'); } catch (e) {}
+  const auth = key ? { Authorization: 'Bearer ' + key } : null;
+  const owner = !!auth && (await fetch('/api/title', { headers: auth }).then((r) => r.ok).catch(() => false));
+  if (!owner && (!data || !(data.summary || (data.segments || []).length))) return;
+  data = data || { summary: '', points: [], chapters: [], segments: [] };
 
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const fmt = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
@@ -23,22 +29,69 @@
   const addTab = (k, label) => { const b = el('button', '', label); b.type = 'button'; b.dataset.k = k; b.onclick = () => show(k); tabs.append(b); panes[k] = el('div', 'ai-pane'); };
 
   const segs = data.segments || [];
-  if (data.summary || (data.chapters || []).length) addTab('summary', 'Summary');
+  if (owner || data.summary || (data.chapters || []).length) addTab('summary', 'Summary');
   if (segs.length) addTab('transcript', 'Transcript');
-  tabs.append(el('span', 'ai-badge', '✨ AI generated'));
+  const badge = el('span', 'ai-badge');
+  const setBadge = () => { badge.textContent = data.edited ? '✨ AI generated · edited' : (data.summary || segs.length ? '✨ AI generated' : ''); };
+  setBadge();
+  tabs.append(el('span', 'ai-spacer'), badge);
   box.append(tabs, ...Object.values(panes));
 
-  if (panes.summary) {
+  const drawSummary = () => {
     const p = panes.summary;
+    p.replaceChildren();
     if (data.summary) p.append(el('p', 'ai-summary', data.summary));
     if ((data.points || []).length) { const ul = el('ul', 'ai-points'); data.points.forEach((x) => ul.append(el('li', '', x))); p.append(ul); }
+    if (owner && !data.summary && !(data.points || []).length) p.append(el('p', 'ai-empty', 'No summary yet. Click Edit to write one.'));
     if ((data.chapters || []).length) {
       p.append(el('h3', 'ai-sub', 'Chapters'));
       const ol = el('ol', 'ai-chapters');
       data.chapters.forEach((c) => { const li = el('li', ''); li.append(chip(c.t), el('span', '', c.title)); li.onclick = (e) => { if (e.target === li || e.target.tagName === 'SPAN') seek(c.t); }; ol.append(li); });
       p.append(ol);
     }
-  }
+  };
+
+  // Edit form: title, summary, and key points (one per line). Saves the title through /api/title
+  // (the same rename the heading does) and the rest through /api/ai.
+  const editSummary = () => {
+    show('summary');
+    const p = panes.summary;
+    const h = document.getElementById('title');
+    const form = el('form', 'ai-edit');
+    const field = (label, input) => { const l = el('label', 'ai-field'); l.append(el('span', '', label), input); form.append(l); return input; };
+    const title = field('Title', el('input')); title.value = h ? h.textContent.trim() : ''; title.maxLength = 140;
+    const summary = field('Summary', el('textarea')); summary.value = data.summary || ''; summary.rows = 5; summary.maxLength = 2000;
+    const points = field('Key points, one per line', el('textarea')); points.value = (data.points || []).join('\n'); points.rows = 5;
+    const row = el('div', 'ai-edit-btns');
+    const save = el('button', 'ai-save', 'Save'); save.type = 'submit';
+    const cancel = el('button', 'ai-copy', 'Cancel'); cancel.type = 'button';
+    const note = el('span', 'ai-note');
+    row.append(save, cancel, note);
+    form.append(row);
+    form.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { drawSummary(); editBtn.hidden = false; } });
+    cancel.onclick = () => { drawSummary(); editBtn.hidden = false; };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      save.disabled = true; note.textContent = 'Saving…';
+      const json = { ...auth, 'Content-Type': 'application/json' };
+      const t = title.value.replace(/\s+/g, ' ').trim();
+      const jobs = [fetch('/api/ai', { method: 'POST', headers: json, body: JSON.stringify({ slug, edit: { summary: summary.value, points: points.value.split('\n') } }) })];
+      if (h && t && t !== h.textContent.trim()) jobs.push(fetch('/api/title', { method: 'POST', headers: json, body: JSON.stringify({ slug, title: t }) }));
+      const [ai, ti] = await Promise.all(jobs.map((j) => j.catch(() => null)));
+      if (!ai || !ai.ok || (ti !== undefined && (!ti || !ti.ok))) { save.disabled = false; note.textContent = 'Couldn’t save. Try again.'; return; }
+      const fresh = await ai.json();
+      data.summary = fresh.summary; data.points = fresh.points; data.edited = fresh.edited;
+      if (ti) { h.textContent = t; document.title = t; }
+      setBadge(); drawSummary(); editBtn.hidden = false;
+    };
+    p.replaceChildren(form);
+    editBtn.hidden = true;
+    summary.focus();
+  };
+  const editBtn = el('button', 'ai-edit-btn', '✏️ Edit'); editBtn.type = 'button'; editBtn.title = 'Edit the title, summary and key points';
+  editBtn.onclick = editSummary;
+  if (owner) tabs.append(editBtn);
+  if (panes.summary) drawSummary();
 
   let rows = [];
   if (panes.transcript) {

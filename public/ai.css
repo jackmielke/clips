@@ -3,7 +3,8 @@
 .ai-tabs { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
 .ai-tabs button { border: 0; background: transparent; color: var(--muted); font: 600 14px Inter, system-ui, sans-serif; padding: 7px 12px; border-radius: 999px; cursor: pointer; }
 .ai-tabs button.on { background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
-.ai-badge { margin-left: auto; color: var(--muted); font-size: 12px; }
+.ai-spacer { flex: 1; }
+.ai-badge { color: var(--muted); font-size: 12px; }
 .ai-pane[hidden] { display: none; }
 .ai-summary { margin: 0; font-size: 15px; line-height: 1.55; }
 .ai-points { margin: 12px 0 0; padding-left: 20px; font-size: 15px; line-height: 1.5; }
@@ -25,3 +26,16 @@
 .ai-text { font-size: 15px; line-height: 1.5; color: var(--muted); cursor: pointer; }
 .ai-text:hover { color: var(--fg); }
 @media (max-width: 600px) { .ai { padding: 12px 14px 14px; } .ai-badge { display: none; } }
+/* Owner editing */
+.ai-tabs .ai-edit-btn { border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 999px; padding: 6px 12px; font: 500 13px Inter, system-ui, sans-serif; cursor: pointer; margin-left: 8px; }
+.ai-tabs .ai-edit-btn[hidden] { display: none; }
+.ai-empty { margin: 0; color: var(--muted); font-size: 15px; }
+.ai-edit { display: flex; flex-direction: column; gap: 12px; }
+.ai-field { display: flex; flex-direction: column; gap: 6px; }
+.ai-field span { font-size: 13px; font-weight: 600; color: var(--muted); }
+.ai-field input, .ai-field textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 10px; padding: 10px 12px; font: 400 15px/1.5 Inter, system-ui, sans-serif; outline: none; resize: vertical; }
+.ai-field input:focus, .ai-field textarea:focus { border-color: var(--muted); }
+.ai-edit-btns { display: flex; align-items: center; gap: 8px; }
+.ai-save { border: 0; background: var(--fg); color: var(--bg); border-radius: 999px; padding: 8px 16px; font: 600 13px Inter, system-ui, sans-serif; cursor: pointer; }
+.ai-save:disabled { opacity: .6; }
+.ai-note { color: var(--muted); font-size: 13px; }
