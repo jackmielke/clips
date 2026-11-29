@@ -54,6 +54,8 @@ final class AppModel: ObservableObject {
     var onLayoutChange: (() -> Void)?
     private var recorder: Recorder?
     private var countdownTask: Task<Void, Never>?
+    /// Checks free disk space and the writers every few seconds while recording.
+    private var watchdog: Timer?
     private var postProcess: Process?
     private let d = UserDefaults.standard
 
@@ -122,7 +124,43 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Disk space
+    // A full disk is what lost a 15 minute recording: the writers stopped, no file got a header and
+    // posting failed with "file not found". Recording takes about 2 MB a second, rendering needs room too.
+
+    /// Bytes free on the disk that holds ~/Movies/Clips.
+    nonisolated static func freeBytes() -> Int64 {
+        let v = try? library.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return Int64(v?.volumeAvailableCapacity ?? Int.max)
+    }
+    nonisolated static let minFreeToStart: Int64 = 2_000_000_000
+    nonisolated static let minFreeWhileRecording: Int64 = 1_000_000_000
+    static func gb(_ b: Int64) -> String { String(format: "%.1f GB", Double(b) / 1e9) }
+
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        var ticks = 0
+        watchdog = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let r = self.recorder, case .recording = self.phase else { return }
+                ticks += 1
+                if ticks % 2 == 0 { r.checkpoint() }
+                let free = Self.freeBytes()
+                if free < Self.minFreeWhileRecording {
+                    self.stop(post: true, notice: "Disk almost full (\(Self.gb(free)) left), so the recording stopped and was saved")
+                } else if let why = r.writerFailure {
+                    self.stop(post: true, notice: "Recording stopped and was saved: \(why)")
+                }
+            }
+        }
+    }
+
     func startCountdown() {
+        let free = Self.freeBytes()
+        if free < Self.minFreeToStart {
+            phase = .failed("Only \(Self.gb(free)) free on your Mac. Free up space, then record")
+            return
+        }
         if micOn { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
         // Starting capture takes a second or two, so it runs during the countdown instead of after it.
         let prep = Task { await prepare() }
@@ -137,6 +175,7 @@ final class AppModel: ObservableObject {
             if Task.isCancelled { await r.cancel(); return }
             r.go()
             recorder = r
+            startWatchdog()
             startedAt = Date()
             pausedSince = nil
             pausedTotal = 0
@@ -190,6 +229,7 @@ final class AppModel: ObservableObject {
     func restart() {
         guard let r = recorder else { return }
         recorder = nil
+        watchdog?.invalidate(); watchdog = nil
         phase = .idle
         Task { await r.cancel(); startCountdown() }
     }
@@ -197,6 +237,7 @@ final class AppModel: ObservableObject {
     func discard() {
         guard let r = recorder else { return }
         recorder = nil
+        watchdog?.invalidate(); watchdog = nil
         phase = .idle
         Task { await r.cancel() }
     }
@@ -205,12 +246,14 @@ final class AppModel: ObservableObject {
     func stop() { stop(post: true) }
 
     /// post: false saves the recording to ~/Movies/Clips without rendering or posting it (for tests).
-    func stop(post: Bool) {
+    /// notice: shown in the bar when the app stopped the recording itself, e.g. the disk filled up.
+    func stop(post: Bool, notice: String? = nil) {
         guard let r = recorder else { return }
         recorder = nil
+        watchdog?.invalidate(); watchdog = nil
         pausedSince = nil
-        phase = .idle
-        NSSound(named: "Pop")?.play()
+        phase = notice.map { .failed($0) } ?? .idle
+        NSSound(named: notice == nil ? "Pop" : "Basso")?.play()
         let title = "Recording · " + Self.titleStamp.string(from: Date())
         Task {
             let folder = await r.finish()
@@ -220,7 +263,8 @@ final class AppModel: ObservableObject {
 
     func fail(_ msg: String) {
         countdownTask?.cancel()
-        if let r = recorder { recorder = nil; Task { _ = await r.finish() } }
+        // A recording that was already running is kept and posted: whatever got captured is worth having.
+        if recorder != nil { stop(post: true, notice: msg); return }
         phase = .failed(msg)
     }
 
@@ -325,7 +369,9 @@ final class AppModel: ObservableObject {
                     self.finished(u, link: link, error: nil)
                 } else {
                     let lines = errTail.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-                    let why = lines.last { $0.lowercased().contains("error") } ?? lines.last ?? "unknown error"
+                    // post.sh ends a failure with "error: <plain words>"; prefer that over ffmpeg noise.
+                    let why = (lines.last { $0.hasPrefix("error: ") }.map { String($0.dropFirst(7)) })
+                        ?? lines.last { $0.lowercased().contains("error") } ?? lines.last ?? "unknown error"
                     self.finished(u, link: nil, error: "Couldn't post: \(why)")
                 }
                 try? log?.close()

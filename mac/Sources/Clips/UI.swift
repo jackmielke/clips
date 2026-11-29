@@ -143,7 +143,7 @@ struct ControlBar: View {
                 PillButton(text: "Open Settings") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
                 }
-            } else if let f = m.lastFolder {
+            } else if m.uploads.isEmpty, let f = m.lastFolder {
                 PillButton(text: "Retry") { m.retryPost() }
                 PillButton(text: "Log") { NSWorkspace.shared.open(f.appendingPathComponent("post.log")) }
             }

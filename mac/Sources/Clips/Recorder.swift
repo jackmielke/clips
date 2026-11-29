@@ -91,10 +91,21 @@ final class TrackWriter {
     private var nextAudio: CMTime?
     /// Samples the writer wasn't ready for. Saved to metadata.json so a glitchy clip says why.
     private(set) var dropped = 0
+    let name: String
+    /// Why the writer gave up (a full disk, usually), once it has.
+    var failure: String? {
+        writer.status == .failed ? (writer.error?.localizedDescription ?? "the writer failed") : nil
+    }
 
     init(url: URL, type: AVFileType, input: AVAssetWriterInput) throws {
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(outputURL: url, fileType: type)
+        name = url.lastPathComponent
+        // Write the file as a movie header plus a fragment every 2 seconds instead of one header at the
+        // very end. If the app crashes, the Mac loses power or the disk fills up before finishWriting,
+        // everything up to the last fragment still plays. Without this a 15 minute recording was left
+        // as raw data with no header at all and had to be rebuilt by hand (recover.py).
+        writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)
         self.input = input
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw RecorderError.writer("Can't write \(url.lastPathComponent)") }
@@ -134,13 +145,16 @@ final class TrackWriter {
         }
     }
 
-    func finish() async {
+    /// Finalizes the file. Returns why it couldn't, or nil when it's fine (or never started).
+    @discardableResult func finish() async -> String? {
         lock.lock()
         let wasStarted = started
         lock.unlock()
-        guard wasStarted else { return }
+        guard wasStarted else { return nil }
+        if let failure { return "\(name): \(failure)" }
         input.markAsFinished()
         await writer.finishWriting()
+        return writer.status == .completed ? nil : "\(name): \(failure ?? "couldn't finish writing")"
     }
 }
 
@@ -194,6 +208,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate,
     private var pointWidth: CGFloat = 0
     private var cameraRect: CGRect?
     private var volumes = (system: 0.5, mic: 1.0)
+    private var trackInfo: [String: Any] = [:]
+    /// Files that didn't finish cleanly, saved to metadata.json and shown when posting fails.
+    private(set) var problems: [String] = []
     private let mouse = MouseLogger()
     private let pauses = PauseClock()
     // A game or a busy browser can hog the Mac; at default priority our capture callbacks lost out
@@ -273,6 +290,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate,
 
         cameraRect = o.cameraRect
         volumes = (o.systemVolume, o.micVolume)
+        // Sizes recover.py needs to rebuild a track that never got finalized.
+        trackInfo = ["screen": ["width": pw, "height": ph, "fps": Int(Self.fps)],
+                     "camera": camW == nil ? NSNull() : ["width": Int(camera.outputSize.width), "height": Int(camera.outputSize.height)],
+                     "systemAudioChannels": sysW == nil ? 0 : 2, "micChannels": micW == nil ? 0 : 1]
+        // Written now and again at the end, so a recording that never finishes still says how it was made.
+        writeMetadata(durationMs: 0, inProgress: true)
         displayID = display.displayID
 
         camera.recordingSink = self
@@ -295,6 +318,17 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate,
 
     var isPaused: Bool { pauses.isPaused }
 
+    /// The first file that stopped accepting video or audio mid-recording (a full disk, usually).
+    var writerFailure: String? {
+        [screenW, sysW, camW, micW].compactMap { w in w?.failure.map { "\(w!.name): \($0)" } }.first
+    }
+
+    /// Saves the mouse log and metadata so far, so a crash loses at most the last few seconds of either.
+    @MainActor func checkpoint() {
+        mouse.checkpoint()
+        writeMetadata(durationMs: hostNowMs() - startMs - pauses.pausedMs(now: hostNowMs()), inProgress: true)
+    }
+
     /// Stops writing without stopping capture, so resuming is instant.
     func pause() { pauses.pause() }
 
@@ -315,8 +349,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate,
             camera.attachMicSilently(nil)
         }
         mouse.stop()
-        for w in [screenW, sysW, camW, micW] { await w?.finish() }
-        writeMetadata(durationMs: endMs - startMs - pausedMs)
+        for w in [screenW, sysW, camW, micW] {
+            if let problem = await w?.finish() { problems.append(problem) }
+        }
+        writeMetadata(durationMs: endMs - startMs - pausedMs, inProgress: false)
         return folder
     }
 
@@ -330,19 +366,21 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate,
          AVEncoderBitRateKey: channels == 1 ? 128_000 : 192_000]
     }
 
-    private func writeMetadata(durationMs: Double) {
+    private func writeMetadata(durationMs: Double, inProgress: Bool) {
         let session: [String: Any] = ["processTimeStartMs": 0, "durationMs": durationMs]
         let dropped = ["screen": screenW?.dropped, "systemAudio": sysW?.dropped,
                        "camera": camW?.dropped, "mic": micW?.dropped].compactMapValues { $0 }
-        let meta: [String: Any] = ["recorder": "Clips 1.0",
+        var meta: [String: Any] = ["recorder": "Clips 1.0", "tracks": trackInfo,
                                    "audio": ["systemVolume": volumes.system, "micVolume": volumes.mic],
                                    "droppedSamples": dropped,
                                    "recorders": [
             ["id": "channel-2-display", "configuration": ["pointWidth": pointWidth], "sessions": [session]],
             ["id": "channel-0-input", "sessions": [session]],
         ] + (cameraRect.map { r in [["id": "channel-4-webcam", "configuration": ["x": r.minX, "y": r.minY, "size": r.width], "sessions": [session]]] } ?? [])]
+        if inProgress { meta["inProgress"] = true }
+        if !problems.isEmpty { meta["problems"] = problems }
         if let data = try? JSONSerialization.data(withJSONObject: meta, options: .prettyPrinted) {
-            try? data.write(to: rec.appendingPathComponent("metadata.json"))
+            try? data.write(to: rec.appendingPathComponent("metadata.json"), options: .atomic)
         }
     }
 
@@ -497,6 +535,11 @@ final class MouseLogger {
     func stop() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
+        checkpoint()
+    }
+
+    /// Writes the log so far. Called every few seconds while recording and once at the end.
+    func checkpoint() {
         guard let folder else { return }
         write(moves, to: folder.appendingPathComponent("mousemoves-0.json"))
         write(clicks, to: folder.appendingPathComponent("mouseclicks-0.json"))
@@ -551,7 +594,7 @@ final class MouseLogger {
     }
 
     private func write(_ obj: Any, to url: URL) {
-        if let d = try? JSONSerialization.data(withJSONObject: obj) { try? d.write(to: url) }
+        if let d = try? JSONSerialization.data(withJSONObject: obj) { try? d.write(to: url, options: .atomic) }
     }
 }
 
