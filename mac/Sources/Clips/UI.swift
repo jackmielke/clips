@@ -92,6 +92,7 @@ struct ControlBar: View {
                 TimelineView(.periodic(from: m.startedAt, by: 1)) { ctx in
                     Text(elapsed(ctx.date)).font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(m.pausedSince != nil ? .white.opacity(0.55) : .white)
+                        .lineLimit(1).fixedSize()   // "37:18" must never wrap
                 }
             }.padding(.leading, 10).padding(.trailing, 4)
             Sep()
@@ -104,6 +105,7 @@ struct ControlBar: View {
                     RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 10, height: 10)
                     Text("Finish").font(.system(size: 13, weight: .semibold))
                 }
+                .fixedSize()   // never wrap "Finish" onto two lines
                 .padding(.horizontal, 14).frame(height: 36)
                 .background(Capsule().fill(Color(red: 1, green: 0.27, blue: 0.27)))
                 .contentShape(Capsule())
