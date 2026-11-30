@@ -1,12 +1,50 @@
-# clips
+# Jack Clips
 
-A self-hosted Loom replacement for macOS. Record with the native Clips app (or Screen Studio), press Finish, and get a clean shareable link on your own Vercel. You get a player that starts at 1.25x and shows the time saved, your cursor and click rings redrawn, a rounded facecam, titles you can edit, and a private library.
+![Jack Clips: a floating record bar, a facecam bubble and a redrawn cursor over a recording](docs/hero.jpg)
+
+A self-hosted Loom replacement for macOS. Record with the native Clips app (or Screen Studio), press Finish, and get a clean shareable link on your own Vercel. You get a player that starts at 1.25x and shows the time saved, your cursor and click rings redrawn, a rounded facecam, an AI summary, chapters and transcript, titles you can edit, and a private library. The same menu bar app also does one-key screenshots with share links.
+
+**See it live:**
+- **[jack-clips.vercel.app](https://jack-clips.vercel.app)**: the whole collection of Jack Clips (password gated, featured clips show for everyone)
+- **[The Radish Hub: a 3-minute overview](https://jack-clips.vercel.app/074dcaa4)**: a real clip, made with this repo, to see the player for yourself
+
+## How it works
+
+![Record, countdown, record, Finish, link ready](docs/flow.gif)
+
+1. **Record.** Click Record on the floating bar or press ⌥⇧R anywhere. Pick your display, camera, mic and computer audio first if you want.
+2. **Talk.** A 3-2-1 countdown, then you're live. ⌥⇧P pauses (paused stretches are cut from every track), and you can start over or discard.
+3. **Finish.** The clip renders and uploads in the background, and the link is on your clipboard. Name it right in the bar, or let the AI title it.
+
+![The four states of the record bar](docs/bar.jpg)
+
+## The player
+
+![A Jack Clips share page: video, speed picker with time saved, reactions and timestamped comments](docs/player.jpg)
+
+Every link opens a clean page: the video starts at 1.25x and shows how long it takes to watch at each speed, the cursor and clicks are redrawn so they're easy to follow, and viewers can react and leave comments pinned to a moment in the video. Summary and Transcript tabs come from the AI pass (below). Keyboard: space plays and pauses, arrows skip 5 seconds, `<` and `>` change speed.
+
+## Screenshots on the Mac
+
+![⌥⇧S opens the picker, the shot lands on your clipboard and gets its own link](docs/screenshots.jpg)
+
+The Clips menu bar app is also a screenshot tool. Press **⌥⇧S** (or `open clips://shot`, or use the menu bar icon) and Apple's picker opens: drag a region, or press Space and click a window.
+
+- The image goes straight to your **clipboard**, so you can paste it into Slack, Messages or a doc right away.
+- It's saved to `~/Pictures/Clips/`, and a little preview card shows up in the corner. Drag the thumbnail into any app.
+- **Mark up** opens an editor with a pen, arrows, circles, boxes, text and six colors. Saving re-uploads to the **same link**, so anything you already shared updates.
+- **Copy link** gives you `https://<origin>/s/<slug>`, a short link to the image. `shot.sh` uploads it to R2 as `s/<slug>.png`, and `api/shot.js` redirects to it. No Vercel deploy per shot.
+- **All** opens a gallery of every screenshot with its link.
+
+Needs R2 (see Video storage below).
+
+## The scripts
 
 - **render.py** rebuilds a Screen Studio project from its raw tracks (`*.screenstudio/recording/`): screen, a redrawn cursor with click rings (from `mousemoves-0.json` / `mouseclicks-0.json`), a rounded facecam in the bottom right, and mic + system audio. It works even when Screen Studio's own export is blocked.
 - **add-clip.sh** publishes one faststart mp4 (copied as-is from render.py, encoded once otherwise), builds a player page, deploys to Vercel and prints `https://<origin>/<slug>`.
 - **post-latest.sh "Title"** does both for the newest Screen Studio recording.
 
-The player starts at 1.25x, shows how much time each speed saves, has keyboard shortcuts, and link previews with a poster frame. Pages are `noindex`, and slugs are random.
+Pages are `noindex`, and slugs are random.
 
 ## Owner editing
 `/<slug>` is served by `api/page.js`, which swaps in a title stored in a private Vercel Blob store. Open any clip once with `?key=<ADMIN_KEY>` and that browser can click the title to rename it.
@@ -34,7 +72,7 @@ Like Loom: every clip page gets a Summary tab (a short summary, key points and c
 ## Mac app (`mac/`)
 A native recorder: a floating dark-glass bar (display, camera, mic and computer-audio toggles, Record), a live camera bubble you can drag, and a 3-2-1 countdown. Finish posts the clip and copies the link; the done bar lets you rename the clip (uses `.adminkey`) and copy the link again, and the menu bar icon's right-click menu has Copy Last Link. Pause leaves the paused stretch out of the clip on every track. ⌥⇧R toggles recording and ⌥⇧P pauses or resumes from anywhere, and `open clips://toggle|start|stop|pause` does the same from scripts.
 
-**Screenshots:** ⌥⇧S (or `open clips://shot`, or the menu bar icon) opens Apple's picker: drag a region, or press Space and click a window. The image goes on the clipboard at once and is saved to `~/Pictures/Clips/`. `shot.sh` then uploads it to R2 as `s/<slug>.png` and its link (`https://<origin>/s/<slug>`, redirected to the image by `api/shot.js`) waits in the menu bar's Copy Last Link and the notification, leaving the clipboard with just the image. Needs R2; no Vercel deploy per shot. It writes the Screen Studio folder layout to `~/Movies/Clips/`, so `render.py` handles both recorders. Build with `mac/build.sh` (installs to /Applications). It needs Screen Recording permission added with the + button in System Settings.
+It writes the Screen Studio folder layout to `~/Movies/Clips/`, so `render.py` handles both recorders. Build with `mac/build.sh` (installs to /Applications). It needs Screen Recording permission added with the + button in System Settings.
 
 ## Video storage (Cloudflare R2)
 Vercel's free plan caps a deploy at 100 MB, and every deploy used to carry every video. With R2 set up, videos go to a bucket once and only small pages and posters are deployed; `/v/...` requests that aren't in the deploy are redirected to the bucket (`api/media.js`).
