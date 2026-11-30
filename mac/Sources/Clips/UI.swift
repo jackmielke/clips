@@ -93,6 +93,9 @@ struct ControlBar: View {
                     Text(elapsed(ctx.date)).font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(m.pausedSince != nil ? .white.opacity(0.55) : .white)
                         .lineLimit(1).fixedSize()   // "37:18" must never wrap
+                        // The bar is sized when recording starts (at "0:00"), so reserve room for "00:00"
+                        // up front; otherwise the timer outgrows the window around the 10 minute mark.
+                        .frame(minWidth: 44, alignment: .leading)
                 }
             }.padding(.leading, 10).padding(.trailing, 4)
             Sep()
