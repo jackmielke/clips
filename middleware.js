@@ -1,4 +1,5 @@
 import { next } from '@vercel/functions';
+import { FEATURED } from './featured.js';
 
 // Only the home page, which lists every clip, needs the shared password (SITE_PASSWORD, "fun" by
 // default). Share links (/<slug>, /v/...) stay open. Without the password the home page shows just the
@@ -31,7 +32,12 @@ const safeNext = (s) => (typeof s === 'string' && s.startsWith('/') && !s.starts
 
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// The locked home page: the password box, then the clips this browser has watched, drawn from localStorage.
+// Featured clips (featured.js) show to everyone, above the password box.
+const card = (c) => `<a class="card" href="/${c.slug}"><div class="thumb"><img alt="" loading="lazy" src="/v/${c.slug}/poster.jpg"></div><div class="t">${esc(c.title || 'Clip')}</div></a>`;
+const featured = FEATURED.filter((c) => /^[0-9a-f]{8}$/.test(c.slug));
+const featuredHtml = featured.length ? `<section class="feat"><h2>Featured</h2><div class="grid">${featured.map(card).join('')}</div></section>` : '';
+
+// The locked home page: featured clips, the password box, then the clips this browser has watched, drawn from localStorage.
 const gatePage = (to, wrong) => new Response(
   '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Clips</title>' +
   '<link rel="icon" href="/jm-logo.png"><style>' +
@@ -46,15 +52,16 @@ const gatePage = (to, wrong) => new Response(
   'h2{font-size:16px;font-weight:600;margin:56px 0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:20px}' +
   '.card{color:inherit;text-decoration:none;min-width:0}.thumb{aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#000}' +
   '.thumb img{width:100%;height:100%;object-fit:cover;display:block}.t{font-weight:600;margin-top:10px;line-height:1.3}' +
-  '</style><body><main>' +
+  '.feat h2{margin-top:0}.feat+form{margin-top:56px}' +
+  '</style><body><main>' + featuredHtml +
   `<form method="post" action="${UNLOCK}"><h1>Clips</h1><p>Type the password to see every video.</p>` +
   `<input type="hidden" name="next" value="${esc(to)}">` +
   '<input name="password" type="password" autofocus autocomplete="current-password" aria-label="Password">' +
   '<button>Open</button>' +
   (wrong ? '<div class="err">That isn’t it. Try again.</div>' : '') +
   '</form><section id="seen" hidden><h2>Clips you’ve watched</h2><div class="grid" id="grid"></div></section></main>' +
-  '<script>try{var l=JSON.parse(localStorage.getItem("clipsSeen")||"[]"),g=document.getElementById("grid");' +
-  'l.forEach(function(c){if(!/^[0-9a-f]{8}$/.test(c.slug))return;var a=document.createElement("a");a.className="card";a.href="/"+c.slug;' +
+  '<script>try{var l=JSON.parse(localStorage.getItem("clipsSeen")||"[]"),f=' + JSON.stringify(featured.map((c) => c.slug)) + ',g=document.getElementById("grid");' +
+  'l.forEach(function(c){if(!/^[0-9a-f]{8}$/.test(c.slug)||f.indexOf(c.slug)>-1)return;var a=document.createElement("a");a.className="card";a.href="/"+c.slug;' +
   'a.innerHTML=\'<div class="thumb"><img alt="" loading="lazy"></div><div class="t"></div>\';a.querySelector("img").src="/v/"+c.slug+"/poster.jpg";' +
   'a.querySelector(".t").textContent=c.title||"Clip";g.appendChild(a)});if(g.children.length)document.getElementById("seen").hidden=false}catch(e){}</script>',
   { status: 401, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
