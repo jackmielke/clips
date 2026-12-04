@@ -39,7 +39,6 @@ final class RegionPicker {
             p.hidesOnDeactivate = false
             p.acceptsMouseMovedEvents = true
             let v = RegionView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            v.showHint = screen.frame.contains(mouse)
             v.onChoice = { [weak self] c in self?.finish(c, screen: screen) }
             p.contentView = v
             p.setFrame(screen.frame, display: true)
@@ -71,7 +70,6 @@ final class PickerPanel: NSPanel {
 /// One screen's overlay: dims everything but the box being dragged and shows its size.
 final class RegionView: NSView {
     var onChoice: ((RegionChoice) -> Void)?
-    var showHint = false
     private var start: CGPoint?
     private var current: CGPoint?
     private var right = false
@@ -100,9 +98,6 @@ final class RegionView: NSView {
             border.stroke()
             let label = (right ? "● Record  " : "") + "\(Int(r.width)) × \(Int(r.height))"
             pill(label, at: CGPoint(x: r.maxX, y: r.minY - 6), alignRight: true, red: right)
-        } else if showHint {
-            let text = "Drag for a screenshot   ·   Right-drag to record video   ·   Space for a window   ·   Esc"
-            pill(text, at: CGPoint(x: bounds.midX, y: bounds.midY), center: true)
         }
     }
 
@@ -124,7 +119,6 @@ final class RegionView: NSView {
 
     private func begin(_ e: NSEvent, right: Bool) {
         window?.makeKey()
-        showHint = false
         self.right = right
         start = convert(e.locationInWindow, from: nil)
         current = start
