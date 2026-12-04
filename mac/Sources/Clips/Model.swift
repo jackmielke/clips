@@ -423,17 +423,17 @@ final class AppModel: ObservableObject {
     /// Called when a screenshot couldn't be taken or uploaded, for the notification.
     var onShot: ((URL?, String?) -> Void)?
 
-    /// Apple's own picker: drag a region, or press Space and click a window. The clipboard gets just the
-    /// image. It also uploads in the background, and the link waits in Copy Last Link (and the notification)
-    /// without touching the clipboard. `done` runs when the picker closes.
-    func screenshot(done: @escaping () -> Void) {
+    /// Runs `screencapture` with `args` (a region from our own picker as `-R x,y,w,h`, or `-iW` for Apple's
+    /// window picker). The clipboard gets just the image. It also uploads in the background, and the link
+    /// waits in Copy Last Link (and the notification) without touching the clipboard. `done` runs when it finishes.
+    func screenshot(args: [String], done: @escaping () -> Void) {
         guard !shooting else { return }
         shooting = true
         try? FileManager.default.createDirectory(at: Self.shots, withIntermediateDirectories: true)
         let file = Self.shots.appendingPathComponent("Screenshot " + Self.stamp.string(from: Date()) + ".png")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        p.arguments = ["-i", file.path]
+        p.arguments = args + [file.path]
         p.terminationHandler = { _ in
             Task { @MainActor in
                 self.shooting = false
@@ -441,9 +441,11 @@ final class AppModel: ObservableObject {
                 self.shotTaken(file)
             }
         }
-        // The ⌥⇧S hot key fires while ⌥ and ⇧ are still down, and the picker reads held keys as drag modifiers:
+        // The ⌥⇧S hot key fires while ⌥ and ⇧ are still down, and Apple's picker reads held keys as drag modifiers:
         // ⌥ grows the box from its centre and ⇧ locks an edge. So wait (up to 2 s) for them to come up first.
+        // The short pause also lets our own picker overlay leave the screen before a region is captured.
         Task {
+            try? await Task.sleep(for: .milliseconds(120))
             let deadline = Date().addingTimeInterval(2)
             while Date() < deadline,
                   !CGEventSource.flagsState(.combinedSessionState).intersection([.maskAlternate, .maskShift]).isEmpty {
@@ -461,6 +463,19 @@ final class AppModel: ObservableObject {
         guard let png = try? Data(contentsOf: file), NSImage(data: png) != nil else { return }
         Self.copyImage(png)
         onShotFile?(file)
+    }
+
+    /// Where a region recording goes before it's handed to ShotStore like a screenshot.
+    static func newRecordingFile() -> URL {
+        try? FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
+        return shots.appendingPathComponent("Recording " + stamp.string(from: Date()) + ".mp4")
+    }
+
+    /// The clipboard gets the video file itself, so pasting into Slack, Messages or Mail attaches it.
+    static func copyFile(_ url: URL) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([url as NSURL])
     }
 
     /// The clipboard gets just the image (no link), as png and tiff so every app can paste it.

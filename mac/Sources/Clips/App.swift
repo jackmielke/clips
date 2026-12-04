@@ -96,6 +96,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var hotKey: EventHotKeyRef?
     var pauseHotKey: EventHotKeyRef?
     var shotHotKey: EventHotKeyRef?
+    let picker = MainActor.assumeIsolated { RegionPicker() }
+    var regionRecorder: RegionRecorder?
+    var regionRestore: (() -> Void)?
+    var regionFrame: FloatingPanel?
+    var regionControls: FloatingPanel?
+    var regionMonitors: [Any] = []
+    var regionLimit: Task<Void, Never>?
     let shots = MainActor.assumeIsolated { ShotStore() }
     var preview: FloatingPanel?
     var previewHide: Task<Void, Never>?
@@ -274,8 +281,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bar.setContentSize(bar.contentView!.fittingSize)
         keepBarCentered()
         if case .countdown = p { countdown.orderFrontRegardless() } else { countdown.orderOut(nil) }
-        let recording: Bool = { if case .recording = p { return true }; return false }()
-        status.button?.image = NSImage(systemSymbolName: recording ? "record.circle.fill" : "record.circle",
+        let recording: Bool = { if case .recording = p { return true }; return false }() || regionRecorder != nil
+        status.button?.image = NSImage(systemSymbolName: regionRecorder != nil ? "stop.circle.fill" : recording ? "record.circle.fill" : "record.circle",
                                        accessibilityDescription: "Clips")
         status.button?.contentTintColor = recording ? .systemRed : nil
         status.button?.toolTip = nil
@@ -330,15 +337,132 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: u.id.uuidString, content: c, trigger: nil))
     }
 
-    /// The bar and camera bubble step aside while the picker is open, so they never end up in the picture.
+    /// ⌥⇧S: our picker opens. Left-drag takes a screenshot, right-drag records that box as a video, Space
+    /// switches to Apple's window picker. While a box is recording, ⌥⇧S stops it.
+    /// The bar and camera bubble step aside meanwhile, so they never end up in the picture.
     @MainActor func takeScreenshot() {
+        if regionRecorder != nil { stopRegionRecording(); return }
+        guard !picker.isOpen else { return }
         closePreview()
         let barWasUp = bar.isVisible, bubbleWasUp = bubble.isVisible
         bar.orderOut(nil); bubble.orderOut(nil)
-        model.screenshot { [weak self] in
-            if barWasUp { self?.bar.orderFrontRegardless() }
-            if bubbleWasUp { self?.bubble.orderFrontRegardless() }
+        let restore = { [weak self] in
+            guard let self else { return }
+            if barWasUp { self.bar.orderFrontRegardless() }
+            if bubbleWasUp { self.bubble.orderFrontRegardless() }
         }
+        picker.open { [weak self] choice in
+            guard let self else { return }
+            switch choice {
+            case .cancel: restore()
+            case .window: self.model.screenshot(args: ["-iW"], done: restore)
+            case .shot(let r):
+                // screencapture wants global points with the origin at the top left of the main screen.
+                let top = NSScreen.screens[0].frame.maxY - r.maxY
+                let spec = "\(Int(r.minX.rounded())),\(Int(top.rounded())),\(Int(r.width.rounded())),\(Int(r.height.rounded()))"
+                self.model.screenshot(args: ["-R", spec], done: restore)
+            case .record(let r, let screen):
+                self.startRegionRecording(r, on: screen, restore: restore)
+            }
+        }
+    }
+
+    // MARK: Region recordings (right-drag in the ⌥⇧S picker)
+
+    @MainActor func startRegionRecording(_ rect: CGRect, on screen: NSScreen, restore: @escaping () -> Void) {
+        if case .recording = model.phase { restore(); notifyShot(link: nil, error: "Finish the current recording first"); return }
+        let rec = RegionRecorder(file: AppModel.newRecordingFile())
+        regionRecorder = rec
+        regionRestore = restore
+        rec.onError = { [weak self] why in
+            guard let self, self.regionRecorder === rec else { return }
+            self.stopRegionRecording()
+            self.notifyShot(link: nil, error: "The recording stopped: \(why)")
+        }
+        Task { @MainActor in
+            do { try await rec.start(rect: rect, screen: screen) } catch {
+                self.endRegionUI()
+                self.notifyShot(link: nil, error: "Couldn't record that area: \(error.localizedDescription)")
+                return
+            }
+            guard self.regionRecorder === rec else { return }
+            self.showRegionUI(rect, on: screen)
+        }
+    }
+
+    @MainActor private func showRegionUI(_ rect: CGRect, on screen: NSScreen) {
+        let frame = FloatingPanel(size: .zero, movable: false)
+        frame.ignoresMouseEvents = true
+        frame.contentView = FrameOutline()
+        frame.setFrame(rect.insetBy(dx: -5, dy: -5), display: true)
+        frame.orderFrontRegardless()
+        regionFrame = frame
+
+        let clock = RegionClock()
+        let host = NSHostingView(rootView: RegionControls(
+            clock: clock,
+            stop: { [weak self] in self?.stopRegionRecording() },
+            cancel: { [weak self] in self?.cancelRegionRecording() }))
+        let size = host.fittingSize
+        let controls = FloatingPanel(size: size, movable: true)
+        controls.contentView = host
+        // Under the box, or above it when there's no room, or inside its bottom edge as a last resort.
+        let v = screen.frame
+        var y = rect.minY - size.height - 4
+        if y < v.minY { y = rect.maxY + 4 }
+        if y + size.height > v.maxY { y = rect.minY + 4 }
+        let x = min(max(rect.midX - size.width / 2, v.minX + 4), v.maxX - size.width - 4)
+        controls.setFrameOrigin(NSPoint(x: x, y: y))
+        controls.orderFrontRegardless()
+        regionControls = controls
+
+        // Right-click anywhere stops it too (the click still reaches the app under it).
+        let onRight: (NSEvent) -> Void = { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.stopRegionRecording() } }
+        }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown, handler: onRight) { regionMonitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown, handler: { e in onRight(e); return nil }) {
+            regionMonitors.append(m)
+        }
+        status.button?.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "Clips")
+        status.button?.contentTintColor = .systemRed
+        // A safety net so a forgotten recording can't fill the disk.
+        regionLimit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(10 * 60))
+            guard !Task.isCancelled else { return }
+            self?.stopRegionRecording()
+        }
+    }
+
+    @MainActor private func endRegionUI() {
+        regionMonitors.forEach(NSEvent.removeMonitor)
+        regionMonitors = []
+        regionLimit?.cancel(); regionLimit = nil
+        regionFrame?.orderOut(nil); regionFrame = nil
+        regionControls?.orderOut(nil); regionControls = nil
+        regionRecorder = nil
+        regionRestore?(); regionRestore = nil
+        phaseChanged(model.phase)
+    }
+
+    /// Finishes the video: saved in ~/Pictures/Clips, the file goes on the clipboard, and it uploads like a screenshot.
+    @MainActor func stopRegionRecording() {
+        guard let rec = regionRecorder else { return }
+        endRegionUI()
+        Task { @MainActor in
+            guard let file = await rec.stop() else {
+                self.notifyShot(link: nil, error: "Nothing was recorded")
+                return
+            }
+            AppModel.copyFile(file)
+            self.showPreview(self.shots.add(file).slug)
+        }
+    }
+
+    @MainActor func cancelRegionRecording() {
+        guard let rec = regionRecorder else { return }
+        endRegionUI()
+        Task { @MainActor in await rec.cancel() }
     }
 
     @MainActor func notifyShot(link: URL?, error: String?) {
@@ -397,6 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opens a markup window. Save overwrites the png, puts it on the clipboard and re-uploads it to the same link.
     @MainActor func openMarkup(_ shot: Shot) {
+        if shot.isVideo { NSWorkspace.shared.open(shot.url); return }
         if let w = markups[shot.slug] { NSApp.activate(); w.makeKeyAndOrderFront(nil); return }
         guard let doc = MarkupDoc(file: shot.url) else { return }
         let slug = shot.slug

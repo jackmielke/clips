@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
+import AVFoundation
 
 // MARK: - Screenshot list (~/Pictures/Clips/shots.json)
 
@@ -16,6 +17,8 @@ struct Shot: Codable, Identifiable, Equatable {
     var id: String { slug }
     var url: URL { URL(fileURLWithPath: file) }
     var link: URL { URL(string: "\(ShotStore.origin)/s/\(slug)")! }
+    /// A short region recording (right-drag in the ⌥⇧S picker) rather than a still.
+    var isVideo: Bool { url.pathExtension.lowercased() == "mp4" }
     /// The png itself, like the thumbnail macOS shows after a screenshot: drop it into Slack, Messages, Mail, Finder, a browser.
     var dragItem: NSItemProvider {
         let item = NSItemProvider(contentsOf: url) ?? NSItemProvider()
@@ -151,6 +154,10 @@ struct ShotThumb: View {
         ZStack {
             if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fit) }
             else { Color.white.opacity(0.06) }
+            if url.pathExtension.lowercased() == "mp4" {
+                Image(systemName: "play.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 38, height: 38).background(Circle().fill(.black.opacity(0.55)))
+            }
         }
         .task(id: "\(url.path)#\(version)") {
             let url = url, max = maxPixels
@@ -158,6 +165,13 @@ struct ShotThumb: View {
         }
     }
     nonisolated static func load(_ url: URL, max: CGFloat) -> NSImage? {
+        if url.pathExtension.lowercased() == "mp4" {
+            let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: max, height: max)
+            guard let cg = try? gen.copyCGImage(at: .zero, actualTime: nil) else { return nil }
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                      kCGImageSourceThumbnailMaxPixelSize: max,
@@ -188,7 +202,7 @@ struct ShotPreview: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: edit)
                     .onDrag { s.dragItem }
-                    .help("Drag it into any app, or click to mark it up")
+                    .help(s.isVideo ? "Drag it into any app, or click to play it" : "Drag it into any app, or click to mark it up")
                 HStack(spacing: 6) {
                     Circle().fill(store.failed[slug] != nil ? Color.red : store.uploading.contains(slug) ? Color.yellow : Color.green)
                         .frame(width: 7, height: 7)
@@ -196,7 +210,8 @@ struct ShotPreview: View {
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.7))
                 }
                 HStack(spacing: 6) {
-                    PreviewButton(icon: "pencil.tip.crop.circle", text: "Mark up", primary: true, action: edit)
+                    PreviewButton(icon: s.isVideo ? "play.fill" : "pencil.tip.crop.circle", text: s.isVideo ? "Play" : "Mark up",
+                                  primary: true, action: edit)
                     PreviewButton(icon: copied ? "checkmark" : "link", text: copied ? "Copied" : "Copy link") {
                         store.copyLink(s)
                         copied = true
@@ -256,7 +271,7 @@ struct ShotsGallery: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Screenshots").font(.system(size: 20, weight: .bold))
-                    Text("Files live in Pictures › Clips. Each link is jack-clips.vercel.app/s/… and keeps working after you mark it up.")
+                    Text("Files live in Pictures › Clips. Each link is jack-clips.vercel.app/s/… and keeps working after you mark it up. Right-drag in the picker to record a video instead.")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -265,7 +280,7 @@ struct ShotsGallery: View {
             }
             if store.shots.isEmpty {
                 Spacer()
-                Text("No screenshots yet. Press ⌥⇧S, drag over anything, and it shows up here.")
+                Text("No screenshots yet. Press ⌥⇧S and drag over anything (right-drag records a video), and it shows up here.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 Spacer()
             } else {
@@ -297,7 +312,7 @@ struct ShotCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: edit)
                 .onDrag { shot.dragItem }
-                .help("Drag it into any app, or click to mark it up")
+                .help(shot.isVideo ? "Drag it into any app, or click to play it" : "Drag it into any app, or click to mark it up")
             HStack {
                 Text(shot.date, format: .dateTime.month(.abbreviated).day().hour().minute())
                     .font(.system(size: 12, weight: .semibold))
@@ -306,7 +321,7 @@ struct ShotCard: View {
                     .foregroundStyle(store.failed[shot.slug] != nil ? .red : .secondary)
             }
             HStack(spacing: 6) {
-                Button("Mark up", action: edit)
+                Button(shot.isVideo ? "Play" : "Mark up", action: edit)
                 Button(copied ? "Copied" : "Copy link") {
                     store.copyLink(shot)
                     copied = true

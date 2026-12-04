@@ -28,7 +28,9 @@ Every link opens a clean page: the video starts at 1.25x and shows how long it t
 
 ![⌥⇧S opens the picker, the shot lands on your clipboard and gets its own link](docs/screenshots.jpg)
 
-The Clips menu bar app is also a screenshot tool. Press **⌥⇧S** (or `open clips://shot`, or use the menu bar icon) and Apple's picker opens: drag a region, or press Space and click a window.
+The Clips menu bar app is also a screenshot tool. Press **⌥⇧S** (or `open clips://shot`, or use the menu bar icon) and the screen dims: drag a region, or press Space and click a window (Apple's window picker). Esc cancels.
+
+**Right-drag instead to record that box as a short video.** A red frame marks what's being recorded (it isn't in the video) and a little Stop pill sits under it. Stop with the pill, a right-click anywhere, or ⌥⇧S again. The mp4 (screen and cursor, no audio, up to 10 minutes) lands in `~/Pictures/Clips/`, the file goes on your clipboard so pasting attaches it, and it gets an `/s/<slug>` link just like a screenshot (`s/<slug>.mp4` in R2).
 
 - The image goes straight to your **clipboard**, so you can paste it into Slack, Messages or a doc right away.
 - It's saved to `~/Pictures/Clips/`, and a little preview card shows up in the corner. Drag the thumbnail into any app.
