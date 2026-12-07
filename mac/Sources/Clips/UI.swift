@@ -253,7 +253,7 @@ struct DoneBar: View {
             } else {
                 Text("Link ready").font(.system(size: 13, weight: .semibold)).padding(.trailing, 4)
             }
-            PillButton(text: copied ? "Copied" : "Copy link") {
+            PillButton(text: copied ? "Copied" : "Copy link", widest: "Copy link") {
                 m.copyLink()
                 flashCopied()
             }
@@ -331,11 +331,18 @@ struct IconButton: View {
 }
 
 struct PillButton: View {
-    let text: String, action: () -> Void
+    let text: String
+    var widest: String? = nil   // reserve room for the longest label so swaps don't jiggle
+    let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Text(text).font(.system(size: 12, weight: .semibold))
+            ZStack {
+                if let widest { Text(widest).hidden() }
+                Text(text)
+            }
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1).fixedSize()   // "Copy link" must never wrap onto two lines
                 .padding(.horizontal, 12).frame(height: 30)
                 .background(Capsule().fill(.white.opacity(hover ? 0.18 : 0.10)))
                 .contentShape(Capsule())
