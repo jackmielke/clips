@@ -2,7 +2,7 @@
 
 ![Jack Clips: a floating record bar, a facecam bubble and a redrawn cursor over a recording](docs/hero.jpg)
 
-A self-hosted Loom replacement for macOS. Record with the native Clips app (or Screen Studio), press Finish, and get a clean shareable link on your own Vercel. You get a player that starts at 1.25x and shows the time saved, your cursor and click rings redrawn, a rounded facecam, an AI summary, chapters and transcript, titles you can edit, and a private library. The same menu bar app also does one-key screenshots with share links.
+A self-hosted Loom replacement for macOS. Record with the native Clips app (or Screen Studio), press Finish, and get a clean shareable link on your own Vercel. You get a player that starts at 1x, with one-tap speeds that show the time saved, your cursor and click rings redrawn, a rounded facecam, an AI summary, chapters and transcript, titles you can edit, and a private library. The same menu bar app also does one-key screenshots with share links.
 
 **See it live:**
 - **[jack-clips.vercel.app](https://jack-clips.vercel.app)**: the whole collection of Jack Clips (password gated, featured clips show for everyone)
@@ -22,7 +22,7 @@ A self-hosted Loom replacement for macOS. Record with the native Clips app (or S
 
 ![A Jack Clips share page: video, speed picker with time saved, reactions and timestamped comments](docs/player.jpg)
 
-Every link opens a clean page: the video starts at 1.25x and shows how long it takes to watch at each speed, the cursor and clicks are redrawn so they're easy to follow, and viewers can react and leave comments pinned to a moment in the video. Summary and Transcript tabs come from the AI pass (below). Keyboard: space plays and pauses, arrows skip 5 seconds, `<` and `>` change speed.
+Every link opens a clean page: the video starts at 1x (a speed you pick is remembered) and shows how long it takes to watch at each speed, the cursor and clicks are redrawn so they're easy to follow, and viewers can react and leave comments pinned to a moment in the video. Summary and Transcript tabs come from the AI pass (below). Keyboard: space plays and pauses, arrows skip 5 seconds, `<` and `>` change speed.
 
 ## Screenshots on the Mac
 

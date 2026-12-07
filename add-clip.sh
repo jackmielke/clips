@@ -38,7 +38,7 @@ DATE=$(date -r "$IN" "+%b %-d, %Y")
 mkdir -p public/c
 sed -e "s|{{TITLE}}|$TITLE|g" -e "s|{{SLUG}}|$SLUG|g" -e "s|{{ORIGIN}}|$ORIGIN|g" -e "s|{{DURATION}}|$DUR|g" \
     -e "s|{{DATE}}|$DATE|g" -e "s|{{SECS}}|$SECS|g" -e "s|{{ASPECT}}|$W / $H|g" -e "s|{{STREAM}}|$STREAM|g" \
-    -e "s|let speed = 1.25;|let speed = ${CLIP_SPEED:-1.25};|" \
+    -e "s|let speed = 1;|let speed = ${CLIP_SPEED:-1};|" \
     -e "${CLIP_SPEED:+s|let speed = $CLIP_SPEED;|let speed = $CLIP_SPEED; const FIXED_SPEED = true;|}" \
     -e "${CLIP_SPEED:+s|if (SPEEDS.includes(s)) speed = s;|/* fixed speed (CLIP_SPEED) */|}" template.html > "public/c/$SLUG.html"
 python3 register-clip.py "$SLUG" "$TITLE" "$SECS" "$W" "$H" "$(date -r "$IN" -u +%Y-%m-%dT%H:%M:%SZ)"
