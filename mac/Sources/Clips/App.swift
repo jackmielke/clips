@@ -371,7 +371,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor func startRegionRecording(_ rect: CGRect, on screen: NSScreen, restore: @escaping () -> Void) {
         if case .recording = model.phase { restore(); notifyShot(link: nil, error: "Finish the current recording first"); return }
-        let rec = RegionRecorder(file: AppModel.newRecordingFile())
+        let m = model
+        if m.micOn { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
+        let rec = RegionRecorder(file: AppModel.newRecordingFile(), camera: m.camera,
+                                 audio: .init(mic: m.micOn ? m.selectedMic : nil, systemAudio: m.systemAudioOn,
+                                              micVolume: m.micVolume, systemVolume: m.systemVolume))
         regionRecorder = rec
         regionRestore = restore
         rec.onError = { [weak self] why in

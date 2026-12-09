@@ -160,20 +160,46 @@ final class RegionView: NSView {
 
 // MARK: - Recording just a box of the screen
 
-/// Records one box of one display to a single mp4 (screen only, cursor included, no audio), ready to share as is.
-final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+/// Records one box of one display to a single mp4 (cursor included), ready to share as is. The mic and
+/// computer audio follow the same toggles and levels as full recordings: each goes to its own m4a while
+/// recording, then ffmpeg mixes them into the mp4 (video copied, not re-encoded) when it stops.
+final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
+                            AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+    struct Audio {
+        var mic: AVCaptureDevice?
+        var systemAudio: Bool
+        var micVolume: Double
+        var systemVolume: Double
+    }
+
     let file: URL
+    private let camera: CameraController
+    private let audio: Audio
     private var stream: SCStream?
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
+    private var micW: TrackWriter?, sysW: TrackWriter?
     private var started = false
+    /// The first video frame's time. Audio before it is dropped, so every file shares this zero.
+    private var zero = CMTime.positiveInfinity
     private let lock = NSLock()
     private let q = DispatchQueue(label: "clips.region", qos: .userInteractive)
+    private let audioQ = DispatchQueue(label: "clips.region.sysaudio", qos: .userInteractive)
     var onError: ((String) -> Void)?
     static let fps: Int32 = 30
     static let maxSide: CGFloat = 1920
 
-    init(file: URL) { self.file = file }
+    init(file: URL, camera: CameraController, audio: Audio) {
+        self.file = file
+        self.camera = camera
+        self.audio = audio
+    }
+
+    private var micFile: URL { sidecar("mic") }
+    private var sysFile: URL { sidecar("system") }
+    private func sidecar(_ kind: String) -> URL {
+        file.deletingLastPathComponent().appendingPathComponent("." + file.deletingPathExtension().lastPathComponent + "-\(kind).m4a")
+    }
 
     /// `rect` is in Cocoa screen coordinates and must sit on `screen`.
     @MainActor func start(rect: CGRect, screen: NSScreen) async throws {
@@ -199,7 +225,10 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         cfg.showsCursor = true
         cfg.queueDepth = 8
-        cfg.capturesAudio = false
+        cfg.capturesAudio = audio.systemAudio
+        cfg.excludesCurrentProcessAudio = true
+        cfg.sampleRate = 48000
+        cfg.channelCount = 2
 
         try? FileManager.default.removeItem(at: file)
         let w = try AVAssetWriter(outputURL: file, fileType: .mp4)
@@ -215,34 +244,136 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         w.add(i)
         writer = w; input = i
 
+        // Audio is a bonus: if a track can't be set up, the video still records without it.
+        if audio.systemAudio {
+            sysW = try? TrackWriter(url: sysFile, type: .m4a,
+                                    input: AVAssetWriterInput(mediaType: .audio, outputSettings: Self.aac(channels: 2)))
+        }
+        if let mic = audio.mic {
+            micW = try? TrackWriter(url: micFile, type: .m4a,
+                                    input: AVAssetWriterInput(mediaType: .audio, outputSettings: Self.aac(channels: 1)))
+            if micW != nil {
+                camera.recordingSink = self
+                camera.attachMicSilently(mic)
+            }
+        }
+
         let s = SCStream(filter: filter, configuration: cfg, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
-        try await s.startCapture()
+        if sysW != nil { try? s.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQ) }
+        do { try await s.startCapture() } catch { releaseMic(); throw error }
         stream = s
     }
 
-    /// Stops and finalizes the file. Returns it, or nil if nothing was recorded.
+    /// Stops and finalizes the file, with the audio mixed in. Returns it, or nil if nothing was recorded.
     @MainActor func stop() async -> URL? {
         try? await stream?.stopCapture()
         stream = nil
+        releaseMic()
         lock.lock(); let ok = started; lock.unlock()
+        let tracks: [(URL, Double)] = await [(micW, micFile, audio.micVolume), (sysW, sysFile, audio.systemVolume)]
+            .asyncCompact { w, url, vol in
+                guard let w else { return nil }
+                let problem = await w.finish()
+                return problem == nil && FileManager.default.fileExists(atPath: url.path) ? (url, vol) : nil
+            }
         guard ok, let w = writer, let i = input, w.status == .writing else {
-            try? FileManager.default.removeItem(at: file); return nil
+            removeSidecars(); try? FileManager.default.removeItem(at: file); return nil
         }
         i.markAsFinished()
         await w.finishWriting()
-        return w.status == .completed ? file : nil
+        guard w.status == .completed else { removeSidecars(); return nil }
+        if !tracks.isEmpty { await Self.mix(video: file, audio: tracks) }
+        removeSidecars()
+        return file
     }
 
     @MainActor func cancel() async {
         try? await stream?.stopCapture()
         stream = nil
+        releaseMic()
         writer?.cancelWriting()
+        micW?.writer.cancelWriting(); sysW?.writer.cancelWriting()
+        removeSidecars()
         try? FileManager.default.removeItem(at: file)
     }
 
+    /// A full recording may already have the mic; only let go of it if it's still ours.
+    @MainActor private func releaseMic() {
+        guard camera.recordingSink === self else { return }
+        camera.recordingSink = nil
+        camera.attachMicSilently(nil)
+    }
+
+    private func removeSidecars() {
+        for u in [micFile, sysFile] { try? FileManager.default.removeItem(at: u) }
+    }
+
+    private static func aac(channels: Int) -> [String: Any] {
+        [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: channels,
+         AVEncoderBitRateKey: channels == 1 ? 128_000 : 192_000]
+    }
+
+    /// Mixes the audio files into `video` in place: the picture is copied as is, the audio becomes one AAC
+    /// track (what browsers, Slack and Messages play). Same mix as render.py: each track delayed to where it
+    /// really started, levels applied, a limiter for peaks. If ffmpeg fails, the silent video is kept.
+    private static func mix(video: URL, audio: [(URL, Double)]) async {
+        let out = video.deletingLastPathComponent().appendingPathComponent("." + video.lastPathComponent + ".mixing.mp4")
+        var args = ["-hide_banner", "-loglevel", "error", "-y", "-i", video.path]
+        var graph: [String] = []
+        for (n, (url, vol)) in audio.enumerated() {
+            args += ["-i", url.path]
+            let late = await startOffset(url)
+            graph.append("[\(n + 1):a]volume=\(String(format: "%.3f", vol)),adelay=\(Int((late * 1000).rounded())):all=1[a\(n)]")
+        }
+        let limiter = "alimiter=limit=0.95:level=disabled,apad[a]"
+        if audio.count == 2 {
+            graph.append("[a0][a1]amix=inputs=2:normalize=0:duration=longest,\(limiter)")
+        } else {
+            graph[0] = String(graph[0].dropLast(4)) + ",\(limiter)"
+        }
+        args += ["-filter_complex", graph.joined(separator: ";"), "-map", "0:v", "-map", "[a]",
+                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out.path]
+        let ok = await run("ffmpeg", args) != nil
+        if ok, FileManager.default.fileExists(atPath: out.path),
+           (try? FileManager.default.replaceItemAt(video, withItemAt: out)) != nil { return }
+        try? FileManager.default.removeItem(at: out)
+    }
+
+    /// Seconds between the zero and a track's first sample (AVAssetWriter keeps that gap as an empty edit,
+    /// which ffmpeg drops when it opens the file), as in render.py's offset().
+    private static func startOffset(_ url: URL) async -> Double {
+        let out = await run("ffprobe", ["-v", "error", "-show_entries", "stream=start_time", "-of", "csv=p=0", url.path]) ?? ""
+        let t = out.split(whereSeparator: \.isWhitespace).compactMap { Double($0) }.min() ?? 0
+        return max(0, t)
+    }
+
+    /// Runs a Homebrew tool and returns its stdout, or nil when it fails or isn't installed.
+    private static func run(_ tool: String, _ args: [String]) async -> String? {
+        let dirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        guard let path = dirs.map({ "\($0)/\(tool)" }).first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+        else { return nil }
+        return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: path)
+            p.arguments = args
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            p.terminationHandler = { proc in
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                c.resume(returning: proc.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil)
+            }
+            do { try p.run() } catch { c.resume(returning: nil) }
+        }
+    }
+
+    // MARK: Samples
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sb.isValid,
+        guard sb.isValid else { return }
+        if type == .audio { appendAudio(sb, to: sysW); return }
+        guard type == .screen,
               let att = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               let raw = att[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
               let w = writer, let i = input else { return }
@@ -250,13 +381,34 @@ final class RegionRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if !started {
             guard w.startWriting() else { return }
             w.startSession(atSourceTime: sb.presentationTimeStamp)
+            zero = sb.presentationTimeStamp
             started = true
         }
         if w.status == .writing, i.isReadyForMoreMediaData { i.append(sb) }
     }
 
+    /// The mic, delivered by CameraController. Camera frames (when the bubble is on) are ignored.
+    func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard output is AVCaptureAudioDataOutput else { return }
+        appendAudio(camera.toHostClock(sb), to: micW)
+    }
+
+    private func appendAudio(_ sb: CMSampleBuffer, to w: TrackWriter?) {
+        guard let w else { return }
+        lock.lock(); let z = zero; lock.unlock()
+        w.append(sb, start: z)
+    }
+
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         DispatchQueue.main.async { self.onError?(error.localizedDescription) }
+    }
+}
+
+private extension Array {
+    func asyncCompact<T>(_ f: (Element) async -> T?) async -> [T] {
+        var out: [T] = []
+        for e in self { if let v = await f(e) { out.append(v) } }
+        return out
     }
 }
 
