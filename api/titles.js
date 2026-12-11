@@ -1,20 +1,19 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { hasSitePass, isOwner } from './_auth.js';
+import { loadClips } from './_clips.js';
+import { clipIsUnlisted } from './_clipset.js';
+import { readOverrides } from './_listed.js';
 import { readTitle } from './_titles.js';
 import { readPrivate } from './_visibility.js';
 
-// The current title of every public clip, so the home page (built once at deploy) shows renames right
-// away. Only for browsers that passed the home page password, or the owner, so it never lists clips to strangers.
+// Renames for clips the homepage is showing, so a title edited after deploy shows up there.
+// Listed clips only: this must not hand out the rest of the library.
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const owner = isOwner(req);
   if (!owner && !(await hasSitePass(req))) return res.status(401).json({ error: 'unauthorized' });
-  let clips = [];
-  try { clips = JSON.parse(readFileSync(join(process.cwd(), 'api/_clips.json'), 'utf8')); } catch {}
-  const priv = owner ? new Set() : await readPrivate();
+  const [clips, overrides, priv] = await Promise.all([loadClips(), readOverrides(), readPrivate()]);
   const titles = {};
-  await Promise.all(clips.filter((c) => !priv.has(c.slug)).map(async (c) => {
+  await Promise.all(clips.filter((c) => !clipIsUnlisted(c, overrides.get(c.slug)) && !priv.has(c.slug)).map(async (c) => {
     const t = await readTitle(c.slug);
     if (t) titles[c.slug] = t;
   }));

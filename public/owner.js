@@ -29,6 +29,33 @@
   };
   actions.prepend(btn);
 
+  // Homepage switch: on or off the gallery. The share link works either way.
+  const listedRes = await fetch('/api/listed', { headers: auth }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (listedRes) {
+    let onHome = listedRes.listed.includes(slug);
+    const home = document.createElement('button');
+    home.className = 'btn';
+    const showHome = () => {
+      home.textContent = onHome ? 'On homepage' : 'Off homepage';
+      home.title = onHome
+        ? 'Showing on the homepage. Click to hide it there. The link keeps working.'
+        : 'Hidden from the homepage. Click to show it there. The link already works.';
+    };
+    showHome();
+    home.onclick = async () => {
+      home.disabled = true;
+      const r = await fetch('/api/listed', {
+        method: 'POST',
+        headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, listed: !onHome }),
+      }).catch(() => null);
+      if (r && r.ok) onHome = !onHome;
+      home.disabled = false;
+      showHome();
+    };
+    actions.prepend(home);
+  }
+
   // Favorite star (also shown and filterable in /library, along with tags).
   const org = await fetch('/api/organize', { headers: auth }).then((r) => r.json()).catch(() => null);
   if (!org) return;

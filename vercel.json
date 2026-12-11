@@ -14,11 +14,24 @@
       "destination": "/api/media?path=:path*"
     }
   ],
+  "headers": [
+    {
+      "source": "/",
+      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
+    },
+    {
+      "source": "/index.html",
+      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
+    }
+  ],
   "functions": {
     "api/library.js": {
       "includeFiles": "api/_clips.json"
     },
     "api/titles.js": {
+      "includeFiles": "api/_clips.json"
+    },
+    "api/gallery.js": {
       "includeFiles": "api/_clips.json"
     }
   }

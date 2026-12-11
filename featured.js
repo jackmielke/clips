@@ -1,5 +1,6 @@
-// Clips anyone can see on the home page, even without the password. Add a slug (the 8 hex characters
-// after the domain) and a title, then redeploy. Only list clips you're happy to show the world.
+// Clips anyone can see above the password box, before they open the homepage. The homepage gallery
+// itself is the per-clip "show on homepage" flag (see /admin), not this list. Keep the teaser to a
+// clip you're happy to show the world.
 export const FEATURED = [
-  { slug: '074dcaa4', title: 'The Radish Hub: a 3-minute overview' },
+  { slug: 'fd6464de', title: 'What Is the Radish Hub?' },
 ];

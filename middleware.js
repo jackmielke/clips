@@ -1,10 +1,11 @@
 import { next } from '@vercel/functions';
 import { FEATURED } from './featured.js';
 
-// Only the home page, which lists every clip, needs the shared password (SITE_PASSWORD, "fun" by
-// default). Share links (/<slug>, /v/...) stay open. Without the password the home page shows just the
-// clips this browser has opened before (public/seen.js keeps that list). A right answer leaves a
-// sitePass cookie for a year, and the owner key (?key= or the clipKey cookie, as in api/_auth.js) skips it.
+// Only the home page needs the shared password (SITE_PASSWORD, "fun" by default). The gallery
+// shows clips turned on at /admin, not every clip. Share links (/<slug>, /v/...) stay open either
+// way. Without the password the home page shows the featured teaser plus clips this browser has
+// opened before (public/seen.js). A right answer leaves a sitePass cookie for a year, and the
+// owner key (?key= or the clipKey cookie, as in api/_auth.js) skips it.
 export const config = { matcher: ['/', '/index.html', '/__unlock'] };
 
 const PASSWORD = process.env.SITE_PASSWORD || 'fun';
@@ -54,7 +55,7 @@ const gatePage = (to, wrong) => new Response(
   '.thumb img{width:100%;height:100%;object-fit:cover;display:block}.t{font-weight:600;margin-top:10px;line-height:1.3}' +
   '.feat h2{margin-top:0}.feat+form{margin-top:56px}' +
   '</style><body><main>' + featuredHtml +
-  `<form method="post" action="${UNLOCK}"><h1>Clips</h1><p>Type the password to see every video.</p>` +
+  `<form method="post" action="${UNLOCK}"><h1>Clips</h1><p>Type the password to open the homepage.</p>` +
   `<input type="hidden" name="next" value="${esc(to)}">` +
   '<input name="password" type="password" autofocus autocomplete="current-password" aria-label="Password">' +
   '<button>Open</button>' +

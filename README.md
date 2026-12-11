@@ -5,8 +5,8 @@
 A self-hosted Loom replacement for macOS. Record with the native Clips app (or Screen Studio), press Finish, and get a clean shareable link on your own Vercel. You get a player that starts at 1x, with one-tap speeds that show the time saved, your cursor and click rings redrawn, a rounded facecam, an AI summary, chapters and transcript, titles you can edit, and a private library. The same menu bar app also does one-key screenshots with share links.
 
 **See it live:**
-- **[jack-clips.vercel.app](https://jack-clips.vercel.app)**: the whole collection of Jack Clips (password gated, featured clips show for everyone)
-- **[The Radish Hub: a 3-minute overview](https://jack-clips.vercel.app/074dcaa4)**: a real clip, made with this repo, to see the player for yourself
+- **[jack-clips.vercel.app](https://jack-clips.vercel.app)**: the homepage (password gated). It shows only the clips turned on at `/admin`. Every other clip still opens from its own link.
+- **[What Is the Radish Hub?](https://jack-clips.vercel.app/fd6464de)**: a real clip, on the homepage, to see the player for yourself
 
 ## How it works
 
@@ -66,7 +66,12 @@ Needs macOS, ffmpeg (with VideoToolbox), Python 3, Node, and the Vercel CLI. The
 Like Loom: every clip page gets a Summary tab (a short summary, key points and clickable chapters) and a Transcript tab (search, copy, every line seeks the video and the current line follows playback). `ai-clip.py <slug>` makes it on the Mac: whisper.cpp transcribes the audio locally (`brew install whisper-cpp`; the speech model downloads once to `~/.cache/clips`), then Claude writes the title, summary and chapters (Anthropic SDK with an API key, else the `claude` CLI). It is saved privately in Vercel Blob through `POST /api/ai` with `.adminkey`, and private clips keep their transcript private. A clip that was never renamed and still has its default name ("Recording · ...") gets the AI title, which you can still click to edit; a title you picked is never replaced. `add-clip.sh` runs it in the background after each post (log in `.ai.log`, `SKIP_AI=1` turns it off), and `./ai-clip.py --all --deploy` backfills older clips (`--force` redoes ones that have it, `--dry` only prints).
 
 ## Password gate
-`middleware.js` locks the home page, which lists every clip, behind one shared password: `fun` unless `SITE_PASSWORD` is set in Vercel. Share links (`/<slug>`, `/v/...`) stay open. Without the password the home page shows only the clips that browser has opened before (`public/seen.js` remembers them). Clips listed in `featured.js` show above the password box for everyone. A right answer is remembered for a year, and the owner key (`?key=` or the clipKey cookie) skips it.
+`middleware.js` locks the home page behind one shared password: `fun` unless `SITE_PASSWORD` is set in Vercel. The gallery shows only clips with “show on homepage” turned on. Share links (`/<slug>`, `/v/...`, posters) stay open whether or not a clip is on the homepage. Without the password the home page shows the featured teaser plus clips that browser has opened before (`public/seen.js` remembers them). Clips listed in `featured.js` show above the password box for everyone. A right answer is remembered for a year, and the owner key (`?key=` or the clipKey cookie) skips it.
+
+## Homepage
+Each clip row in `api/_clips.json` has an `unlisted` boolean. `build-index.py` and the live gallery both leave a row off the homepage when `unlisted` is `true` (that is what a new upload sets, including `52a0ada2`). Set `unlisted` to `false` to show it. A row with no `unlisted` field stays off too, except `fd6464de`, which is the one clip listed to start. The direct link, video, and poster still work.
+
+`/admin` lists every clip (title, id, thumbnail, date) with a homepage switch. It uses the same owner key as the library: open `/admin?key=<ADMIN_KEY>` once. No new env var. The switch stores that same `unlisted` flag in the private Blob file `settings/homepage.json`, so a later upload that still says `unlisted: true` does not undo a clip you turned on.
 
 ## Library
 `/library` lists every clip for whoever holds the key (same `?key=` sign-in). The list comes from `api/_clips.json`, which `add-clip.sh` updates and which is bundled into the function, so it is never served as a public file. It is gitignored like the clips themselves.

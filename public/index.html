@@ -1,1 +1,74 @@
-<!doctype html><meta name="robots" content="noindex"><title>Clips</title>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>Jack's clips</title>
+<link rel="icon" type="image/png" href="/jm-logo.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#f6f5f2; --fg:#16161a; --muted:#6b6b73; --card:#ffffff; --line:#e4e2dc; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f0f11; --fg:#f2f2f3; --muted:#9a9aa3; --card:#18181b; --line:#2a2a2f; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  main { max-width:1180px; margin:0 auto; padding:40px 16px 64px; }
+  header { display:flex; align-items:center; gap:12px; margin-bottom:28px; }
+  header img { width:36px; height:36px; border-radius:9px; }
+  h1 { font-size:24px; font-weight:600; margin:0; letter-spacing:-.01em; }
+  .count { color:var(--muted); font-size:14px; margin-left:auto; }
+  .links { display:flex; gap:16px; }
+  .links a { color:inherit; font-size:14px; font-weight:600; text-decoration:none; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:24px 20px; }
+  .card { color:inherit; text-decoration:none; display:block; min-width:0; }
+  .thumb { position:relative; aspect-ratio:16/9; border-radius:14px; overflow:hidden; background:#000; box-shadow:0 12px 34px -18px rgba(0,0,0,.4); }
+  .tall .thumb img { object-fit:contain; }
+  .thumb img { width:100%; height:100%; object-fit:cover; display:block; transition:transform .4s; }
+  .card:hover .thumb img { transform:scale(1.03); }
+  .dur { position:absolute; right:10px; bottom:10px; background:rgba(0,0,0,.72); color:#fff; font-size:12px; font-weight:600; padding:3px 8px; border-radius:999px; font-variant-numeric:tabular-nums; }
+  .t { font-weight:600; font-size:16px; margin-top:12px; line-height:1.3; }
+  .d { color:var(--muted); font-size:13px; margin-top:4px; }
+  .empty { color:var(--muted); margin:48px 0 0; }
+</style></head>
+<body><main data-page="listed-gallery">
+<header><img src="/jm-logo.png" alt=""><h1>Clips</h1><span class="count" id="count">1 video</span><span class="links"><a id="adm" href="/admin" hidden>Edit homepage</a><a id="lib" href="/library" hidden>Library</a></span></header>
+<div class="grid" id="grid">
+<a class="card" href="/fd6464de"><div class="thumb"><img src="/v/fd6464de/poster.jpg" alt="" loading="lazy"><span class="dur">4:27</span></div><div class="t">What Is the Radish Hub?</div><div class="d" data-d="2026-12-10">2026-12-10</div></a>
+</div>
+<p class="empty" id="empty" hidden>Nothing on the homepage yet.</p>
+</main>
+<script>
+const grid = document.getElementById('grid');
+const dur = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+const when = (v) => { try {
+  const hasTime = String(v).includes('T'), t = new Date(hasTime ? v : v + 'T12:00:00');
+  if (isNaN(t)) return '';
+  const day = t.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return hasTime ? day + ' · ' + t.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : day;
+} catch (e) { return ''; } };
+document.querySelectorAll('[data-d]').forEach((e) => { const t = when(e.dataset.d || ''); if (t) e.textContent = t; });
+let key = null;
+try {
+  const p = new URLSearchParams(location.search);
+  key = p.get('key');
+  if (key) localStorage.setItem('clipKey', key); else key = localStorage.getItem('clipKey');
+  if (p.has('key')) { p.delete('key'); history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : '')); }
+} catch (e) {}
+if (key) {
+  document.cookie = 'clipKey=' + encodeURIComponent(key) + '; Path=/; Max-Age=31536000; SameSite=Lax; Secure';
+  document.getElementById('lib').hidden = false; document.getElementById('adm').hidden = false;
+}
+fetch('/api/gallery', { cache: 'no-store', headers: key ? { Authorization: 'Bearer ' + key } : {} }).then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then((j) => {
+  const clips = (j.clips || []).filter((c) => /^[0-9a-f]{8}$/.test(c.slug));
+  grid.innerHTML = clips.map((c) => {
+    const tall = c.h > c.w ? ' tall' : '';
+    return '<a class="card' + tall + '" href="/' + c.slug + '"><div class="thumb"><img alt="" loading="lazy" src="/v/' + c.slug + '/poster.jpg"><span class="dur">' + dur(c.secs || 0) + '</span></div><div class="t"></div><div class="d">' + when(c.created || '') + '</div></a>';
+  }).join('');
+  grid.querySelectorAll('.t').forEach((el, i) => { el.textContent = clips[i].title || 'Clip'; });
+  const n = clips.length;
+  document.getElementById('count').textContent = n ? (n + (n === 1 ? ' video' : ' videos')) : '';
+  document.getElementById('empty').hidden = n > 0;
+}).catch(() => {
+  if (grid.children.length) return;
+  document.getElementById('empty').hidden = false;
+  document.getElementById('empty').textContent = 'Couldn’t load the homepage.';
+});
+</script>
+</body></html>
